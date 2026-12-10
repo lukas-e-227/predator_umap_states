@@ -1,0 +1,850 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Attack explorer</title>
+<style>
+  :root {
+    --bg: #ffffff; --panel: #f6f6f4; --text: #1d1d1b; --muted: #6b6b66; --line: #d9d9d4;
+    --accent: #c0392b; --start: #2e7d32; --entry: #ef6c00; --closest: #1565c0; --leave: #6a1b9a; --exit: #c62828;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #18181a; --panel: #222225; --text: #ececea; --muted: #a0a09a; --line: #3a3a3e; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center;
+           padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0 8px 0 0; }
+  label { color: var(--muted); }
+  select, button { font: inherit; color: var(--text); background: var(--panel);
+                   border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--muted); }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; padding: 16px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; min-width: 0; }
+  canvas { display: block; width: 100%; }
+  #scatter { height: min(68vh, 820px); cursor: crosshair; }
+  #anim { height: min(52vh, 640px); background: var(--bg); border-radius: 6px; }
+  #timeline { height: 80px; margin-top: 8px; cursor: pointer; }
+  #layoutBox { margin-bottom: 8px; font-size: 13px; }
+  #metricBoxes { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+  #metricBoxes label { color: var(--text); white-space: nowrap; }
+  #legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; color: var(--muted); font-size: 12px; }
+  #legend span.sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+  #info { font-size: 13px; margin-bottom: 8px; min-height: 3.2em; display: flex; flex-wrap: wrap; gap: 2px 16px; }
+  #info .k { color: var(--muted); margin-right: 4px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+  #tip { position: fixed; pointer-events: none; background: var(--panel); border: 1px solid var(--line);
+         border-radius: 6px; padding: 6px 8px; font-size: 12px; display: none; z-index: 10; max-width: 280px; }
+  .muted { color: var(--muted); }
+  #labelBox { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 13px;
+              display: grid; grid-template-columns: max-content 1fr; gap: 6px 10px; align-items: center; }
+  #labelBox .row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .chip { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 0 4px 0 8px; white-space: nowrap; }
+  .chip button { border: none; background: none; padding: 0 4px; color: var(--muted); }
+  #labelBox input { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+                    border-radius: 6px; padding: 2px 6px; width: 12em; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Attack explorer</h1>
+  <span><label for="colorBy">colour by</label> <select id="colorBy"></select></span>
+  <span><label><input type="checkbox" id="logScale"> log scale</label></span>
+  <span><label><input type="checkbox" id="showLabels"> show labels</label></span>
+  <span class="muted">wheel: zoom · drag: pan · double-click: reset · click a point: watch its attack</span>
+</header>
+<main>
+  <section class="card">
+    <div id="layoutBox">
+      <div class="muted" style="margin-bottom:4px">metrics in the layout</div>
+      <div id="metricBoxes"></div>
+      <div class="controls" style="margin-top:6px">
+        <button id="relayout">Lay out from these metrics</button>
+        <button id="allMetrics">All metrics</button>
+        <span id="layoutStatus" class="muted"></span>
+      </div>
+    </div>
+    <canvas id="scatter"></canvas>
+    <div id="legend"></div>
+  </section>
+  <section class="card">
+    <div id="info" class="muted">Click a point to load the simulation that contains the attack.</div>
+    <canvas id="anim"></canvas>
+    <canvas id="timeline"></canvas>
+    <div class="controls">
+      <button id="play">Play</button>
+      <button id="toStart">Go to attack start</button>
+      <label><input type="checkbox" id="loop" checked> loop the attack</label>
+      <span><label for="speed">speed</label>
+        <select id="speed"><option>0.5</option><option selected>1</option><option>2</option><option>4</option><option>8</option></select></span>
+      <button id="record">Save video</button>
+      <span id="clock" class="muted"></span>
+    </div>
+    <div id="labelBox">
+      <span class="muted" id="attackLabelName">attack labels</span>
+      <div class="row"><span id="attackChips"></span><input id="attackLabel" list="labelList" placeholder="add, then Enter" disabled></div>
+      <span class="muted">simulation labels</span>
+      <div class="row"><span id="simChips"></span><input id="simLabel" list="labelList" placeholder="add, then Enter" disabled></div>
+      <span></span><span id="labelPath" class="muted"></span>
+      <datalist id="labelList"></datalist>
+    </div>
+  </section>
+</main>
+<div id="tip"></div>
+<script src="static.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const S = { pts: null, view: null, hover: -1, sel: -1, run: null, frame: 0, playing: false, lastTs: 0 };
+
+const CAT_COLORS = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#17becf', '#bcbd22', '#7f7f7f'];
+// categories with an order get colours along one scale, blue for the smallest value to red for the largest
+const ORDERED = new Set(['max_accel']);
+const ORDERED_COLORS = ['#2c7bb6', '#00a6ca', '#00ccbc', '#90eb9d', '#f9d057', '#f29e2e', '#d7191c'];
+function orderedColor(i, n) {
+  const k = n > 1 ? i / (n - 1) * (ORDERED_COLORS.length - 1) : 0;
+  return ORDERED_COLORS[Math.round(k)];
+}
+const FIXED = {
+  target_region: { 'central': '#9e9e9e', 'front border': '#1f77b4', 'side border': '#17becf', 'back border': '#ff7f0e' },
+  category: { 'first': '#2ca02c', 'subsequent': '#9467bd', 'final': '#d62728' },
+  pass_type: { 'through': '#d62728', 'past': '#7f7f7f' },
+  window: { 'attack': '#d62728', 'recovery': '#1f77b4' },
+};
+const VIRIDIS = [[68, 1, 84], [59, 82, 139], [33, 145, 140], [94, 201, 98], [253, 231, 37]];
+function viridis(t) {
+  t = Math.min(1, Math.max(0, t)) * (VIRIDIS.length - 1);
+  const i = Math.min(VIRIDIS.length - 2, Math.floor(t)), f = t - i, a = VIRIDIS[i], b = VIRIDIS[i + 1];
+  return `rgb(${a.map((v, k) => Math.round(v + f * (b[k] - v))).join(',')})`;
+}
+function decodeF32(b64) {
+  const bin = atob(b64), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Float32Array(bytes.buffer);
+}
+function fmt(v) {
+  if (v === null || v === undefined || Number.isNaN(v)) return '–';
+  const a = Math.abs(v);
+  return a !== 0 && (a < 0.01 || a >= 1000) ? v.toExponential(2) : (+v.toFixed(3)).toString();
+}
+function sizeCanvas(c) {
+  const r = c.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  c.width = Math.round(r.width * d); c.height = Math.round(r.height * d);
+  const ctx = c.getContext('2d'); ctx.setTransform(d, 0, 0, d, 0, 0);
+  return [ctx, r.width, r.height];
+}
+
+/* ---------- colours of the points ---------- */
+function pointColors() {
+  const key = $('colorBy').value, P = S.pts, n = P.x.length;
+  const out = new Array(n), legend = [];
+  if (P.categories[key]) {
+    const { levels, codes } = P.categories[key];
+    const map = levels.map((l, i) => l === 'not measured' ? '#cfcfcf' : ORDERED.has(key) ? orderedColor(i, levels.length)
+      : (FIXED[key] && FIXED[key][l]) || CAT_COLORS[i % CAT_COLORS.length]);
+    for (let i = 0; i < n; i++) out[i] = map[codes[i]];
+    levels.forEach((l, i) => legend.push(`<span><span class="sw" style="background:${map[i]}"></span>${l}</span>`));
+  } else {
+    const raw = P.numbers[key], log = $('logScale').checked;
+    const vals = raw.map(v => (v === null || (log && v <= 0)) ? NaN : (log ? Math.log10(v) : v));
+    const finite = vals.filter(Number.isFinite).sort((a, b) => a - b);
+    // the 2nd and 98th percentiles set the ends of the scale, so a few outliers do not flatten it
+    const lo = finite[Math.floor(0.02 * (finite.length - 1))], hi = finite[Math.floor(0.98 * (finite.length - 1))];
+    for (let i = 0; i < n; i++) out[i] = Number.isFinite(vals[i]) ? viridis((vals[i] - lo) / ((hi - lo) || 1)) : '#bbbbbb';
+    const label = v => fmt(log ? Math.pow(10, v) : v);
+    legend.push(`<span>${label(lo)}</span><span style="display:inline-block;width:160px;height:10px;border-radius:3px;background:linear-gradient(90deg,${[0, .25, .5, .75, 1].map(viridis).join(',')})"></span><span>${label(hi)}</span>`);
+  }
+  $('legend').innerHTML = legend.join('');
+  S.colors = out;
+}
+
+/* ---------- scatter ---------- */
+// in window mode each point is a time window of an attack; otherwise it is the whole attack
+const windowed = () => Array.isArray(S.pts.window);
+function span(i) {
+  const P = S.pts;
+  return windowed() ? [P.w_start[i], P.w_end[i]] : [P.start[i], P.exit[i]];
+}
+function pointTag(i) {
+  const P = S.pts;
+  return windowed() ? `${P.window[i] === 'attack' ? 'A' : 'R'}${P.attack[i] + 1}` : `${P.attack[i] + 1}`;
+}
+function fitView(xs, ys) {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (let i = 0; i < xs.length; i++) {
+    x0 = Math.min(x0, xs[i]); x1 = Math.max(x1, xs[i]); y0 = Math.min(y0, ys[i]); y1 = Math.max(y1, ys[i]);
+  }
+  const pad = 0.05 * Math.max(x1 - x0, y1 - y0);
+  return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, half: Math.max(x1 - x0, y1 - y0) / 2 + pad };
+}
+function resetView() { S.view = fitView(S.pts.x, S.pts.y); }
+function toScreen(x, y, w, h) {
+  const s = Math.min(w, h) / (2 * S.view.half);
+  return [w / 2 + (x - S.view.cx) * s, h / 2 - (y - S.view.cy) * s];
+}
+function drawScatter() {
+  const [ctx, w, h] = sizeCanvas($('scatter')), P = S.pts;
+  ctx.clearRect(0, 0, w, h);
+  for (let i = 0; i < P.x.length; i++) {
+    const [px, py] = toScreen(P.x[i], P.y[i], w, h);
+    ctx.fillStyle = S.colors[i];
+    ctx.globalAlpha = S.sel >= 0 && P.sim_id[i] !== P.sim_id[S.sel] ? 0.35 : 0.9;
+    ctx.beginPath(); ctx.arc(px, py, 2.6, 0, 2 * Math.PI); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  if (windowed()) {
+    // the name of each window kind above its part of the layout
+    const kinds = [...new Set(P.window)];
+    ctx.font = '13px system-ui'; ctx.fillStyle = css('--muted'); ctx.textAlign = 'center';
+    for (const kind of kinds) {
+      let x0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      P.window.forEach((k, i) => { if (k === kind) { x0 = Math.min(x0, P.x[i]); x1 = Math.max(x1, P.x[i]); y1 = Math.max(y1, P.y[i]); } });
+      const [tx, ty] = toScreen((x0 + x1) / 2, y1, w, h);
+      ctx.fillText(`${kind} windows`, tx, ty - 12);
+    }
+    ctx.textAlign = 'left';
+  }
+  if ($('showLabels').checked) drawPointLabels(ctx, w, h);
+  if (S.sel >= 0) {
+    // every point of the selected simulation, joined in time order: its path through the embedding
+    const sim = P.sim_id[S.sel];
+    const own = [...P.x.keys()].filter(i => P.sim_id[i] === sim).sort((a, b) => span(a)[0] - span(b)[0] || P.attack[a] - P.attack[b]);
+    ctx.strokeStyle = css('--text'); ctx.lineWidth = 1; ctx.beginPath();
+    own.forEach((i, k) => { const [px, py] = toScreen(P.x[i], P.y[i], w, h); k ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+    ctx.stroke();
+    ctx.font = '11px system-ui'; ctx.fillStyle = css('--text');
+    own.forEach(i => { const [px, py] = toScreen(P.x[i], P.y[i], w, h); ctx.fillText(pointTag(i), px + 5, py - 5); });
+    const [sx, sy] = toScreen(P.x[S.sel], P.y[S.sel], w, h);
+    ctx.strokeStyle = css('--accent'); ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(sx, sy, 8, 0, 2 * Math.PI); ctx.stroke();
+  }
+  if (S.hover >= 0) {
+    const [hx, hy] = toScreen(P.x[S.hover], P.y[S.hover], w, h);
+    ctx.strokeStyle = css('--text'); ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(hx, hy, 6, 0, 2 * Math.PI); ctx.stroke();
+  }
+}
+function drawPointLabels(ctx, w, h) {
+  // labelled points get a ring and a text box. An attack shows its own labels.
+  // A simulation's labels are shown once, at its first embedded attack, after "sim:".
+  if (!S.labels) return;
+  const P = S.pts, items = new Map();
+  for (const k of Object.keys(S.labels.attack)) items.set(+k, { att: S.labels.attack[k], sim: [] });
+  for (const simId of Object.keys(S.labels.sim)) {
+    let first = -1;
+    for (let i = 0; i < P.x.length; i++) {
+      if (P.sim_id[i] === +simId && (first < 0 || P.attack[i] < P.attack[first])) first = i;
+    }
+    if (first < 0) continue;
+    const it = items.get(first) || { att: [], sim: [] };
+    it.sim = S.labels.sim[simId]; items.set(first, it);
+  }
+  // every point of a labelled simulation is ringed too, so the whole simulation can be found
+  const ringed = new Set(items.keys());
+  for (let i = 0; i < P.x.length; i++) if (S.labels.sim[P.sim_id[i]]) ringed.add(i);
+  ctx.strokeStyle = css('--text'); ctx.lineWidth = 1.2;
+  for (const i of ringed) {
+    const [px, py] = toScreen(P.x[i], P.y[i], w, h);
+    ctx.beginPath(); ctx.arc(px, py, 4.5, 0, 2 * Math.PI); ctx.stroke();
+  }
+  // greedy placement: each text tries 8 directions at 3 distances and takes the first spot
+  // that overlaps no placed text, no labelled point and stays inside the canvas; texts that fit nowhere are hidden
+  ctx.font = '11px system-ui';
+  const boxes = [], pad = 2, hgt = 14;
+  const hit = b => b.x < 0 || b.y < 0 || b.x + b.w > w || b.y + b.h > h ||
+    boxes.some(o => b.x < o.x + o.w && o.x < b.x + b.w && b.y < o.y + o.h && o.y < b.y + b.h);
+  const list = [...items.entries()].map(([i, it]) => {
+    const [px, py] = toScreen(P.x[i], P.y[i], w, h);
+    const text = [it.att.join(', '), it.sim.length ? `sim: ${it.sim.join(', ')}` : ''].filter(Boolean).join(' · ');
+    return { px, py, text, tw: ctx.measureText(text).width + 2 * pad };
+  }).filter(o => o.px >= 0 && o.px <= w && o.py >= 0 && o.py <= h);
+  for (const i of ringed) {
+    const [px, py] = toScreen(P.x[i], P.y[i], w, h);
+    boxes.push({ x: px - 5, y: py - 5, w: 10, h: 10 });
+  }
+  // points in dense places are placed first, while there is still room around them
+  const crowd = o => list.reduce((n, q) => n + (Math.hypot(q.px - o.px, q.py - o.py) < 60), 0);
+  list.forEach(o => { o.crowd = crowd(o); });
+  list.sort((a, b) => b.crowd - a.crowd);
+  const dirs = [[1, -1], [1, 1], [-1, -1], [-1, 1], [1, 0], [-1, 0], [0, -1], [0, 1]];
+  let hidden = 0;
+  for (const o of list) {
+    let spot = null;
+    for (const r of [6, 20, 40]) {
+      for (const [dx, dy] of dirs) {
+        const ax = o.px + dx * r, ay = o.py + dy * r;
+        const b = { x: dx > 0 ? ax : dx < 0 ? ax - o.tw : ax - o.tw / 2,
+                    y: dy > 0 ? ay : dy < 0 ? ay - hgt : ay - hgt / 2, w: o.tw, h: hgt };
+        if (!hit(b)) { spot = { b, r, ax, ay }; break; }
+      }
+      if (spot) break;
+    }
+    if (!spot) { hidden++; continue; }
+    boxes.push(spot.b);
+    if (spot.r > 6) {
+      ctx.strokeStyle = css('--muted'); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(o.px, o.py); ctx.lineTo(spot.ax, spot.ay); ctx.stroke();
+    }
+    ctx.globalAlpha = 0.85; ctx.fillStyle = css('--panel');
+    ctx.fillRect(spot.b.x, spot.b.y, spot.b.w, spot.b.h); ctx.globalAlpha = 1;
+    ctx.fillStyle = css('--text'); ctx.textBaseline = 'middle';
+    ctx.fillText(o.text, spot.b.x + pad, spot.b.y + hgt / 2); ctx.textBaseline = 'alphabetic';
+  }
+  if (hidden) {
+    ctx.fillStyle = css('--muted');
+    ctx.fillText(`${hidden} label${hidden > 1 ? 's' : ''} hidden by overlap, zoom in to see more`, 6, h - 6);
+  }
+}
+function nearest(mx, my) {
+  const c = $('scatter'), r = c.getBoundingClientRect(), P = S.pts;
+  let best = -1, bestD = 64;
+  for (let i = 0; i < P.x.length; i++) {
+    const [px, py] = toScreen(P.x[i], P.y[i], r.width, r.height);
+    const d = (px - mx) ** 2 + (py - my) ** 2;
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  return best;
+}
+function describe(i) {
+  const P = S.pts, rows = [];
+  rows.push(['simulation', `${P.sim_id[i]} (${P.file[i]})`]);
+  rows.push(['attack', `${P.attack[i] + 1}, frames ${P.start[i]}–${P.exit[i]}, entry ${P.entry[i]}, closest ${P.closest[i]}, leaves ${P.leave[i]}`]);
+  if (windowed()) rows.push(['window', `${P.window[i]}, frames ${P.w_start[i]}–${P.w_end[i]}`]);
+  for (const [k, c] of Object.entries(P.categories)) rows.push([k, c.levels[c.codes[i]]]);
+  for (const [k, v] of Object.entries(P.numbers)) rows.push([k, fmt(v[i])]);
+  return rows;
+}
+function initScatter() {
+  const c = $('scatter');
+  let drag = null;
+  c.addEventListener('mousemove', e => {
+    const r = c.getBoundingClientRect();
+    if (drag) {
+      const s = Math.min(r.width, r.height) / (2 * S.view.half);
+      S.view.cx = drag.cx - (e.clientX - drag.x) / s; S.view.cy = drag.cy + (e.clientY - drag.y) / s;
+      drag.moved = true; drawScatter(); return;
+    }
+    const i = nearest(e.clientX - r.left, e.clientY - r.top);
+    if (i !== S.hover) { S.hover = i; drawScatter(); }
+    const tip = $('tip');
+    if (i >= 0) {
+      tip.innerHTML = describe(i).map(([k, v]) => `<div><span class="muted">${k}</span> ${v}</div>`).join('');
+      tip.style.display = 'block';
+      tip.style.left = Math.min(e.clientX + 14, window.innerWidth - 290) + 'px'; tip.style.top = (e.clientY + 14) + 'px';
+    } else tip.style.display = 'none';
+  });
+  c.addEventListener('mouseleave', () => { S.hover = -1; $('tip').style.display = 'none'; drag = null; drawScatter(); });
+  c.addEventListener('mousedown', e => { drag = { x: e.clientX, y: e.clientY, cx: S.view.cx, cy: S.view.cy, moved: false }; });
+  c.addEventListener('mouseup', e => {
+    const moved = drag && drag.moved; drag = null;
+    if (moved) return;
+    const r = c.getBoundingClientRect(), i = nearest(e.clientX - r.left, e.clientY - r.top);
+    if (i >= 0) select(i);
+  });
+  c.addEventListener('wheel', e => {
+    e.preventDefault();
+    const r = c.getBoundingClientRect(), s = Math.min(r.width, r.height) / (2 * S.view.half);
+    const mx = S.view.cx + (e.clientX - r.left - r.width / 2) / s, my = S.view.cy - (e.clientY - r.top - r.height / 2) / s;
+    const k = Math.exp(e.deltaY * 0.0015);
+    S.view.half *= k; S.view.cx = mx + (S.view.cx - mx) * k; S.view.cy = my + (S.view.cy - my) * k;
+    drawScatter();
+  }, { passive: false });
+  c.addEventListener('dblclick', () => { resetView(); drawScatter(); });
+}
+
+/* ---------- the selected attack and its simulation ---------- */
+function markPoint(i) {
+  // highlight point i in the UMAP and show its values, without touching the animation
+  S.sel = i; drawScatter(); renderLabels();
+  history.replaceState(null, '', `#point=${i}`);
+  $('info').innerHTML = describe(i).map(([k, v]) => `<span><span class="k">${k}</span>${v}</span>`).join('');
+}
+function followFrame() {
+  // when the playhead enters another attack of the same simulation, that attack becomes the selected one
+  const run = S.run, t = Math.round(S.frame);
+  if (run && windowed()) {
+    // window mode: the window that contains the playhead becomes the selected point
+    const P = S.pts;
+    if (S.sel >= 0 && P.sim_id[S.sel] === run.sim_id && t >= span(S.sel)[0] && t <= span(S.sel)[1]) return;
+    const k = P.x.findIndex((_, j) => P.sim_id[j] === run.sim_id && t >= P.w_start[j] && t <= P.w_end[j]);
+    if (k < 0) return;
+    S.attack = run.attacks.find(a => a.attack === P.attack[k]) || S.attack;
+    markPoint(k);
+    return;
+  }
+  if (!run || (t >= S.attack.start && t <= S.attack.exit)) return;
+  const a = run.attacks.find(a => t >= a.start && t <= a.exit);
+  if (!a) return;
+  const P = S.pts, i = P.x.findIndex((_, k) => P.sim_id[k] === run.sim_id && P.attack[k] === a.attack);
+  S.attack = a;
+  if (i >= 0) markPoint(i);
+}
+async function select(i) {
+  markPoint(i);
+  const P = S.pts;
+  if (!S.run || S.run.sim_id !== P.sim_id[i]) {
+    $('clock').textContent = 'loading…';
+    const res = await fetch(`/api/run/${P.sim_id[i]}`);
+    const run = await res.json();
+    if (run.error) { $('clock').textContent = run.error; return; }
+    run.pos = decodeF32(run.pos); run.vel = decodeF32(run.vel);
+    prepareRun(run);
+    await refreshLabels();
+    S.run = run;
+  }
+  S.attack = S.run.attacks.find(a => a.attack === P.attack[i]);
+  S.frame = windowed() ? P.w_start[i] : S.attack.start;
+  S.playing = true; $('play').textContent = 'Pause';
+  drawAnim(); drawTimeline();
+}
+function prepareRun(run) {
+  // prey centre of mass per frame, and one zoom level that keeps the swarm and the predator's contact with it in view
+  const T = run.frames, B = run.bodies, nPrey = B - 1;
+  run.com = new Float32Array(2 * T);
+  const reach = [];
+  // the predator only counts while it is in contact with the swarm, from an attack's entry to its leave frame.
+  // Before the first attack it waits far away, and in failed hunts it can spend long stretches far off;
+  // counting those frames zoomed the view out until the swarm was a dot. Off-screen, an edge marker shows it.
+  const contact = new Uint8Array(T);
+  for (const a of run.attacks) for (let t = a.entry; t <= a.leave && t < T; t++) contact[t] = 1;
+  for (let t = 0; t < T; t++) {
+    let sx = 0, sy = 0;
+    for (let b = 0; b < nPrey; b++) { sx += run.pos[(t * B + b) * 2]; sy += run.pos[(t * B + b) * 2 + 1]; }
+    sx /= nPrey; sy /= nPrey; run.com[2 * t] = sx; run.com[2 * t + 1] = sy;
+    let m = 0;
+    for (let b = 0; b < (contact[t] ? B : B - 1); b++) {
+      m = Math.max(m, Math.abs(run.pos[(t * B + b) * 2] - sx), Math.abs(run.pos[(t * B + b) * 2 + 1] - sy));
+    }
+    reach.push(m);
+  }
+  // the 90th percentile keeps a few far frames, such as a predator swinging wide, from setting the zoom
+  reach.sort((a, b) => a - b);
+  run.half = reach[Math.floor(0.9 * (reach.length - 1))] + 3;
+}
+function drawAnim() {
+  const [ctx, w, h] = sizeCanvas($('anim'));
+  ctx.clearRect(0, 0, w, h);
+  const run = S.run;
+  if (!run) return;
+  const t = Math.max(0, Math.min(run.frames - 1, Math.round(S.frame))), B = run.bodies;
+  const cx = run.com[2 * t], cy = run.com[2 * t + 1], s = Math.min(w, h) / (2 * run.half);
+  const X = x => w / 2 + (x - cx) * s, Y = y => h / 2 + (y - cy) * s;
+  const p = b => [run.pos[(t * B + b) * 2], run.pos[(t * B + b) * 2 + 1]];
+  const a = S.attack;
+  const inAttack = t >= a.start && t <= a.exit;
+  const killed = run.kill_frame !== null && t >= run.kill_frame;
+
+  // complete trajectories from the first frame up to the current frame, drawn under the agents
+  const path = (get, from, to, color, width) => {
+    if (to < from) return;
+    ctx.lineWidth = width; ctx.strokeStyle = color; ctx.beginPath();
+    let prev = null;
+    for (let k = from; k <= to; k++) {
+      const [x, y] = get(k);
+      // the jump from the predator's parking spot to the swarm is not a path, so the line breaks there
+      const jump = prev && Math.hypot(x - prev[0], y - prev[1]) > 5;
+      !prev || jump ? ctx.moveTo(X(x), Y(y)) : ctx.lineTo(X(x), Y(y));
+      prev = [x, y];
+    }
+    ctx.stroke();
+  };
+  const comAt = k => [run.com[2 * k], run.com[2 * k + 1]];
+  const predAt = k => [run.pos[(k * B + B - 1) * 2], run.pos[(k * B + B - 1) * 2 + 1]];
+  path(comAt, 0, t, '#1f77b4', 2);
+  // the predator path is muted, and the part inside the selected attack is drawn in the accent colour
+  path(predAt, 0, t, css('--muted'), 1.5);
+  path(predAt, a.start, Math.min(t, a.exit), css('--accent'), 2);
+
+  ctx.fillStyle = css('--muted');
+  for (let b = 0; b < B - 1; b++) {
+    if (killed && b === run.dead) continue;
+    const [x, y] = p(b);
+    ctx.beginPath(); ctx.arc(X(x), Y(y), 2.4, 0, 2 * Math.PI); ctx.fill();
+  }
+  if (killed) {
+    const [x, y] = p(run.dead);
+    ctx.strokeStyle = css('--text'); ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(X(x) - 5, Y(y) - 5); ctx.lineTo(X(x) + 5, Y(y) + 5);
+    ctx.moveTo(X(x) + 5, Y(y) - 5); ctx.lineTo(X(x) - 5, Y(y) + 5); ctx.stroke();
+  }
+  // the group's current heading: the direction of the mean unit velocity of the living prey, drawn at the centre of mass
+  {
+    let hx = 0, hy = 0;
+    for (let b = 0; b < B - 1; b++) {
+      if (killed && b === run.dead) continue;
+      const vx = run.vel[(t * B + b) * 2], vy = run.vel[(t * B + b) * 2 + 1], v = Math.hypot(vx, vy);
+      if (v > 0) { hx += vx / v; hy += vy / v; }
+    }
+    if (Math.hypot(hx, hy) > 0) {
+      const ang = Math.atan2(hy, hx), L = 40;
+      ctx.save(); ctx.translate(X(cx), Y(cy)); ctx.rotate(ang);
+      ctx.strokeStyle = ctx.fillStyle = '#1f77b4'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(L - 9, 0); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(L, 0); ctx.lineTo(L - 11, 6); ctx.lineTo(L - 11, -6); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.arc(0, 0, 3.5, 0, 2 * Math.PI); ctx.fill();
+      ctx.restore();
+    }
+  }
+  // the attacked agent of the selected attack, ringed while the attack runs and dashed outside it
+  {
+    const [x, y] = p(a.target);
+    ctx.strokeStyle = FIXED.category[a.category] || css('--accent'); ctx.lineWidth = 2.5;
+    ctx.setLineDash(inAttack ? [] : [4, 4]);
+    ctx.beginPath(); ctx.arc(X(x), Y(y), 9, 0, 2 * Math.PI); ctx.stroke(); ctx.setLineDash([]);
+  }
+  const [px, py] = p(B - 1), vx = run.vel[(t * B + B - 1) * 2], vy = run.vel[(t * B + B - 1) * 2 + 1];
+  const ang = Math.atan2(vy, vx);
+  ctx.save(); ctx.translate(X(px), Y(py)); ctx.rotate(ang);
+  ctx.fillStyle = '#d62728'; ctx.beginPath(); ctx.moveTo(9, 0); ctx.lineTo(-6, 5); ctx.lineTo(-6, -5); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  // a predator outside the view gets a marker on the edge, pointing at it, with its distance to the centre of mass
+  {
+    const sx = X(px), sy = Y(py), m = 14;
+    if (sx < 0 || sx > w || sy < 0 || sy > h) {
+      const dx = sx - w / 2, dy = sy - h / 2;
+      const k = Math.min((w / 2 - m) / Math.abs(dx || 1e-9), (h / 2 - m) / Math.abs(dy || 1e-9));
+      const ex = w / 2 + dx * k, ey = h / 2 + dy * k, dir = Math.atan2(dy, dx);
+      ctx.save(); ctx.translate(ex, ey); ctx.rotate(dir);
+      ctx.fillStyle = '#d62728'; ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(-4, 7); ctx.lineTo(-4, -7); ctx.closePath(); ctx.fill();
+      ctx.restore();
+      const dist = Math.hypot(px - cx, py - cy);
+      ctx.fillStyle = css('--text'); ctx.font = '11px system-ui';
+      ctx.textAlign = ex > w / 2 ? 'right' : 'left'; ctx.textBaseline = ey > h / 2 ? 'bottom' : 'top';
+      ctx.fillText(`predator ${dist.toFixed(0)} away`, ex + (ex > w / 2 ? -14 : 14), ey + (ey > h / 2 ? -8 : 8));
+      ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    }
+  }
+
+  const phase = !inAttack ? 'outside the selected attack'
+    : (t < a.entry ? 'approach' : t < a.leave ? 'in the group' : 'leaving');
+  ctx.fillStyle = css('--text'); ctx.font = '12px system-ui';
+  ctx.fillText(`frame ${t} · ${fmt(t * run.frame_dt)} s · attack ${a.attack + 1} (${a.category}): ${phase}`, 8, 16);
+  $('clock').textContent = `${fmt(t * run.frame_dt)} s of ${fmt((run.frames - 1) * run.frame_dt)} s`;
+}
+function drawTimeline() {
+  const [ctx, w, h] = sizeCanvas($('timeline'));
+  ctx.clearRect(0, 0, w, h);
+  const run = S.run;
+  if (!run) return;
+  const T = run.frames, x = f => 6 + (w - 12) * f / Math.max(1, T - 1);
+  const top = 14, bar = 26;
+  ctx.fillStyle = css('--line'); ctx.fillRect(x(0), top, x(T - 1) - x(0), bar);
+  // every attack of the simulation, light; the selected one strong
+  for (const a of run.attacks) {
+    const sel = a === S.attack;
+    ctx.fillStyle = FIXED.category[a.category] || css('--muted');
+    ctx.globalAlpha = sel ? 0.55 : 0.2;
+    ctx.fillRect(x(a.start), top, Math.max(2, x(a.exit) - x(a.start)), bar);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = css('--text'); ctx.font = '10px system-ui';
+    ctx.fillText(a.attack + 1, x(a.start) + 2, top - 3);
+  }
+  const a = S.attack;
+  const mark = (f, color, label, row) => {
+    ctx.strokeStyle = color; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x(f), top - 2); ctx.lineTo(x(f), top + bar + 2 + 11 * row); ctx.stroke();
+    ctx.fillStyle = color; ctx.font = '10px system-ui'; ctx.fillText(label, x(f) + 2, top + bar + 13 + 11 * row);
+  };
+  // labels alternate between two rows so close markers do not overwrite each other
+  const marks = [[a.start, '--start', 'start'], [a.entry, '--entry', 'entry'], [a.closest, '--closest', 'closest'],
+                 [a.leave, '--leave', 'leaves'], [a.exit, '--exit', a.kill ? 'kill' : 'exit']];
+  marks.forEach(([f, c, label], k) => mark(f, css(c), label, k % 2));
+  // window mode: the selected window is outlined on the bar
+  if (windowed() && S.sel >= 0 && S.pts.sim_id[S.sel] === run.sim_id) {
+    const [w0, w1] = span(S.sel);
+    ctx.strokeStyle = css('--text'); ctx.lineWidth = 2; ctx.setLineDash([4, 3]);
+    ctx.strokeRect(x(w0), top - 1, Math.max(2, x(w1) - x(w0)), bar + 2); ctx.setLineDash([]);
+    ctx.fillStyle = css('--text'); ctx.font = '10px system-ui';
+    ctx.fillText(`${S.pts.window[S.sel]} window`, x(w0) + 3, top + bar - 4);
+  }
+  // playhead
+  ctx.strokeStyle = css('--text'); ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(x(S.frame), top - 6); ctx.lineTo(x(S.frame), top + bar + 4); ctx.stroke();
+}
+function initTimeline() {
+  const c = $('timeline');
+  let down = false;
+  const seek = e => {
+    if (!S.run) return;
+    const r = c.getBoundingClientRect(), f = (e.clientX - r.left - 6) / (r.width - 12) * (S.run.frames - 1);
+    S.frame = Math.max(0, Math.min(S.run.frames - 1, f)); followFrame(); drawAnim(); drawTimeline();
+  };
+  c.addEventListener('mousedown', e => { down = true; seek(e); });
+  window.addEventListener('mousemove', e => { if (down) seek(e); });
+  window.addEventListener('mouseup', () => { down = false; });
+}
+function tick(ts) {
+  if (S.playing && S.run && !S.recording) {
+    const dt = S.lastTs ? (ts - S.lastTs) / 1000 : 0;
+    S.frame += dt / S.run.frame_dt * Number($('speed').value);
+    const [l0, l1] = windowed() && S.sel >= 0 ? span(S.sel) : [S.attack.start, S.attack.exit];
+    if ($('loop').checked && S.frame > l1) S.frame = l0;
+    else followFrame();
+    if (S.frame >= S.run.frames - 1) { S.frame = S.run.frames - 1; S.playing = false; $('play').textContent = 'Play'; }
+    drawAnim(); drawTimeline();
+  }
+  S.lastTs = ts;
+  requestAnimationFrame(tick);
+}
+
+/* ---------- labels of attacks and simulations ---------- */
+// labels live in a file on the server; every change is sent at once, and the server answers with all labels
+const NO_LABEL = 'no label';
+function labelsOf(kind, i) {
+  if (i < 0 || !S.labels) return [];
+  return (kind === 'attack' ? S.labels.attack[i] : S.labels.sim[S.pts.sim_id[i]]) || [];
+}
+function applyLabels(data) {
+  S.labels = data;
+  const P = S.pts, n = P.x.length;
+  // two colourings: the labels of each attack, and the labels of its simulation
+  for (const [key, kind] of [['attack label', 'attack'], ['simulation label', 'simulation']]) {
+    const names = Array.from({ length: n }, (_, i) => labelsOf(kind, i).join(', ') || NO_LABEL);
+    const levels = [NO_LABEL, ...[...new Set(names)].filter(l => l !== NO_LABEL).sort()];
+    P.categories[key] = { levels, codes: names.map(l => levels.indexOf(l)) };
+    if (![...$('colorBy').options].some(o => o.value === key)) $('colorBy').add(new Option(key, key));
+  }
+  const all = new Set([...Object.values(data.attack), ...Object.values(data.sim)].flat());
+  $('labelList').replaceChildren(...[...all].sort().map(l => new Option(l, l)));
+  // a static copy has a read-only copy of the labels, and data.path says so
+  $('labelPath').textContent = data.read_only ? data.path : `saved in ${data.path}`;
+  pointColors(); drawScatter(); renderLabels();
+}
+function renderLabels() {
+  if (!S.labels) return;
+  const i = S.sel;
+  for (const [kind, box, input] of [['attack', 'attackChips', 'attackLabel'], ['simulation', 'simChips', 'simLabel']]) {
+    $(input).disabled = i < 0;
+    $(input).style.display = S.labels.read_only ? 'none' : '';
+    const el = $(box); el.innerHTML = '';
+    for (const l of labelsOf(kind, i)) {
+      const chip = document.createElement('span'); chip.className = 'chip'; chip.textContent = l;
+      const x = document.createElement('button'); x.textContent = '×'; x.title = 'remove this label';
+      x.onclick = () => saveLabels(kind, labelsOf(kind, i).filter(m => m !== l));
+      if (!S.labels.read_only) chip.appendChild(x);
+      el.appendChild(chip);
+    }
+  }
+}
+async function saveLabels(kind, labels) {
+  if (S.sel < 0) return;
+  try {
+    const res = await fetch('/api/labels', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                             body: JSON.stringify({ kind, index: S.sel, labels }) });
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    applyLabels(data);
+  } catch (err) { $('labelPath').textContent = `labels not saved: ${err.message}`; }
+}
+function initLabels() {
+  for (const [kind, input] of [['attack', 'attackLabel'], ['simulation', 'simLabel']]) {
+    $(input).addEventListener('keydown', e => {
+      const v = $(input).value.trim();
+      if (e.key !== 'Enter' || !v) return;
+      $(input).value = '';
+      saveLabels(kind, [...labelsOf(kind, S.sel), v]);
+    });
+  }
+  return refreshLabels();
+}
+async function refreshLabels() {
+  // read from the labels file on the server, so labels saved in an earlier session show up
+  try {
+    const d = await (await fetch('/api/labels')).json();
+    if (d.error) throw new Error(d.error);
+    applyLabels(d);
+  } catch (err) {
+    // an explorer started before labels existed has no /api/labels route
+    $('labelPath').textContent = `labels not loaded (${err.message}). Rerun the explorer cell in the notebook, then reload this page.`;
+  }
+}
+function videoName(run, speed) {
+  // the simulation's labels and the labels of its attacks go into the file name
+  const i = S.pts.sim_id.findIndex(s => s === run.sim_id);
+  const sim = labelsOf('simulation', i);
+  const att = [...new Set(S.pts.sim_id.flatMap((s, k) => s === run.sim_id ? labelsOf('attack', k) : []))]
+    .filter(l => !sim.includes(l)).sort();
+  const safe = l => l.replace(/[\\/:*?"<>|\s]+/g, '-').replace(/^-+|-+$/g, '');
+  const parts = [`simulation_${run.sim_id}`, ...[...sim, ...att].map(safe).filter(Boolean), `speed_${speed}`];
+  return parts.join('_').slice(0, 180);
+}
+
+/* ---------- saving the animation as a video ---------- */
+// the whole simulation is replayed from the first frame, as the animation panel with its timeline below
+// the server encodes it with ffmpeg: each simulation frame is drawn once, as fast as the browser can,
+// and the file plays at the chosen speed. Without ffmpeg the browser records in real time instead.
+function composeFrame(out, octx) {
+  const anim = $('anim'), tl = $('timeline');
+  drawAnim(); drawTimeline();
+  octx.fillStyle = css('--panel'); octx.fillRect(0, 0, out.width, out.height);
+  octx.fillStyle = css('--bg'); octx.fillRect(0, 0, anim.width, anim.height);
+  octx.drawImage(anim, 0, 0); octx.drawImage(tl, 0, anim.height);
+}
+function download(blob, name) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob); link.download = name; link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+}
+async function encodeOnServer(run, speed, out, octx) {
+  const post = (url, body) => fetch(url, { method: 'POST', body });
+  const start = await (await post('/api/video/start', JSON.stringify({ fps: speed / run.frame_dt }))).json();
+  if (start.error) return null;  // no ffmpeg on the server
+  const id = start.id;
+  // uploads run in order on one chain, while the next frames are drawn; the backlog is capped
+  let chain = Promise.resolve(), pending = 0;
+  for (let t = 0; t < run.frames; t++) {
+    if (S.recording.cancel) break;
+    S.frame = t; followFrame(); composeFrame(out, octx);
+    const jpeg = await new Promise(r => out.toBlob(r, 'image/jpeg', 0.92));
+    pending++;
+    chain = chain.then(() => post(`/api/video/${id}/frame`, jpeg)).then(() => { pending--; });
+    if (pending > 8) await chain;
+    $('clock').textContent = `saving ${Math.round(100 * t / (run.frames - 1))} %`;
+  }
+  await chain;
+  if (S.recording.cancel) { await post(`/api/video/${id}/cancel`, ''); return 'cancelled'; }
+  $('clock').textContent = 'encoding…';
+  const res = await post(`/api/video/${id}/finish`, '');
+  if (!res.ok) throw new Error((await res.json()).error);
+  return { blob: await res.blob(), ext: 'mp4' };
+}
+async function recordInRealTime(run, speed, out, octx) {
+  const fps = 30, stream = out.captureStream(0), track = stream.getVideoTracks()[0];
+  const mime = ['video/mp4;codecs=avc1', 'video/webm;codecs=vp9', 'video/webm'].find(m => MediaRecorder.isTypeSupported(m));
+  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8e6 });
+  const chunks = [];
+  rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  const stopped = new Promise(r => { rec.onstop = r; });
+  rec.start();
+  const step = speed * (1 / fps) / run.frame_dt, t0 = performance.now();
+  for (let k = 0; ; k++) {
+    S.frame = Math.min(run.frames - 1, k * step); followFrame(); composeFrame(out, octx);
+    track.requestFrame();
+    $('clock').textContent = `recording ${Math.round(100 * S.frame / (run.frames - 1))} %`;
+    if (S.frame >= run.frames - 1 || S.recording.cancel) break;
+    // frames are paced in real time, because the recorder stamps each frame with the clock
+    const wait = t0 + (k + 1) * 1000 / fps - performance.now();
+    await new Promise(r => setTimeout(r, Math.max(0, wait)));
+  }
+  rec.stop(); await stopped;
+  if (S.recording.cancel) return 'cancelled';
+  return { blob: new Blob(chunks, { type: mime.split(';')[0] }), ext: mime.startsWith('video/mp4') ? 'mp4' : 'webm' };
+}
+async function recordRun() {
+  if (S.recording) { S.recording.cancel = true; return; }
+  if (!S.run) return;
+  const run = S.run, anim = $('anim'), tl = $('timeline'), speed = Number($('speed').value);
+  const keep = { frame: S.frame, attack: S.attack, sel: S.sel, loop: $('loop').checked };
+  S.playing = false; $('play').textContent = 'Play'; $('loop').checked = false;
+  drawAnim(); drawTimeline();
+  const out = document.createElement('canvas');
+  // H.264 needs an even width and height
+  out.width = anim.width + anim.width % 2; out.height = anim.height + tl.height + (anim.height + tl.height) % 2;
+  const octx = out.getContext('2d');
+  S.recording = { cancel: false }; $('record').textContent = 'Cancel';
+  // the recording starts in the simulation's first attack, and the selection then follows the playhead
+  if (run.attacks.length) S.attack = run.attacks[0];
+  let result = null, error = null;
+  try {
+    result = await encodeOnServer(run, speed, out, octx);
+    if (result === null && typeof MediaRecorder !== 'undefined') result = await recordInRealTime(run, speed, out, octx);
+  } catch (err) { error = err; }
+  S.recording = null; $('record').textContent = 'Save video';
+  // the selection, playhead and loop setting return to what they were before recording
+  S.frame = keep.frame; S.attack = keep.attack; $('loop').checked = keep.loop;
+  if (keep.sel >= 0) markPoint(keep.sel);
+  drawAnim(); drawTimeline();
+  if (error) { $('clock').textContent = `video failed: ${error.message}`; return; }
+  if (result && result !== 'cancelled') download(result.blob, `${videoName(run, speed)}.${result.ext}`);
+}
+
+/* ---------- layouts from a subset of the metrics ---------- */
+function chosenMetrics() {
+  return [...document.querySelectorAll('#metricBoxes input:checked')].map(b => b.value);
+}
+function moveTo(nx, ny) {
+  // slide every point from its old to its new place, so a point can be followed between layouts
+  // the view moves with them, from the current zoom to one that fits the new layout
+  const P = S.pts, ox = P.x.slice(), oy = P.y.slice(), t0 = performance.now(), ms = 700;
+  const v0 = { ...S.view }, v1 = fitView(nx, ny);
+  const step = now => {
+    const f = Math.min(1, (now - t0) / ms), e = f * f * (3 - 2 * f);
+    for (let i = 0; i < ox.length; i++) { P.x[i] = ox[i] + (nx[i] - ox[i]) * e; P.y[i] = oy[i] + (ny[i] - oy[i]) * e; }
+    for (const k of ['cx', 'cy', 'half']) S.view[k] = v0[k] + (v1[k] - v0[k]) * e;
+    drawScatter();
+    if (f < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+async function relayout() {
+  const metrics = chosenMetrics();
+  if (!metrics.length) { $('layoutStatus').textContent = 'choose at least one metric'; return; }
+  $('relayout').disabled = true;
+  $('layoutStatus').textContent = 'fitting UMAP…';
+  try {
+    const res = await fetch('/api/layout', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                             body: JSON.stringify({ metrics }) });
+    const out = await res.json();
+    if (out.error) throw new Error(out.error);
+    moveTo(out.x, out.y);
+    S.layoutMetrics = out.metrics;
+    const left = S.pts.metrics.filter(m => !out.metrics.includes(m));
+    $('layoutStatus').textContent = left.length ? `layout without ${left.join(', ')}` : 'layout: all metrics';
+  } catch (err) {
+    $('layoutStatus').textContent = err.message;
+  } finally {
+    $('relayout').disabled = false;
+  }
+}
+function initLayoutBox() {
+  if (!S.pts.can_relayout || !S.pts.metrics.length) { $('layoutBox').style.display = 'none'; return; }
+  $('metricBoxes').innerHTML = S.pts.metrics
+    .map(m => `<label><input type="checkbox" value="${m}" checked> ${m}</label>`).join('');
+  $('relayout').onclick = relayout;
+  $('allMetrics').onclick = () => {
+    document.querySelectorAll('#metricBoxes input').forEach(b => { b.checked = true; });
+    relayout();
+  };
+  $('layoutStatus').textContent = 'layout: all metrics';
+}
+
+async function main() {
+  const res = await fetch('/api/points');
+  S.pts = await res.json();
+  $('title').textContent = S.pts.title;
+  if (windowed()) {
+    $('toStart').textContent = 'Go to window start';
+    $('attackLabelName').textContent = 'window labels';
+    $('loop').parentElement.lastChild.textContent = ' loop the window';
+  }
+  const opts = [...Object.keys(S.pts.categories), ...Object.keys(S.pts.numbers)];
+  $('colorBy').innerHTML = opts.map(o => `<option>${o}</option>`).join('');
+  if (opts.includes('target_region')) $('colorBy').value = 'target_region';
+  if (opts.includes('window')) $('colorBy').value = 'window';
+  if (opts.includes('max_accel')) $('colorBy').value = 'max_accel';
+  $('colorBy').onchange = () => { pointColors(); drawScatter(); };
+  $('logScale').onchange = () => { pointColors(); drawScatter(); };
+  $('showLabels').onchange = drawScatter;
+  $('play').onclick = () => { if (!S.run || S.recording) return; S.playing = !S.playing; $('play').textContent = S.playing ? 'Pause' : 'Play'; };
+  $('record').onclick = recordRun;
+  $('toStart').onclick = () => {
+    if (!S.run) return;
+    S.frame = windowed() && S.sel >= 0 ? span(S.sel)[0] : S.attack.start; drawAnim(); drawTimeline();
+  };
+  resetView(); pointColors(); initScatter(); initTimeline(); initLayoutBox(); drawScatter();
+  await initLabels();
+  window.addEventListener('resize', () => { drawScatter(); drawAnim(); drawTimeline(); });
+  requestAnimationFrame(tick);
+  // #point=N in the address selects that point on load, so a view can be reopened from its link
+  const m = location.hash.match(/point=(\d+)/);
+  if (m && +m[1] < S.pts.x.length) select(+m[1]);
+}
+main();
+</script>
+</body>
+</html>

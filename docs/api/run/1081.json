@@ -1,0 +1,1 @@
+{"sim_id": 1081, "file": "simulation_positions100_20261201_0832.hdf5", "attack_dir": "RIGHT", "max_accel": 1.0, "frames": 184, "bodies": 101, "frame_dt": 0.12, "kill_frame": 151, "dead": 99, "attacks": [{"attack": 0, "category": "final", "start": 42, "entry": 122, "closest": 136, "leave": 151, "exit": 151, "target": 99, "kill": true}], "pos_step": 0.002}

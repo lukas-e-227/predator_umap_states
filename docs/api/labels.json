@@ -1,0 +1,1 @@
+{"attack": {"112": ["center_of_mass"], "113": ["missing_pass"], "204": ["peripheral"], "281": ["center_of_mass"], "302": ["missing pass"], "502": ["center_of_mass"], "880": ["back_to_side_attack"], "1778": ["front_to_back_attack"], "1779": ["back_to_side_attack"]}, "sim": {"747": ["herding"]}, "path": "labels as of 2026-12-10, read only", "read_only": true}
